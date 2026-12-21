@@ -1,92 +1,64 @@
-
-# Part 1: Train and evaluate Fruit Classification Model
-
 import os
-import pandas as pd
 import joblib
-
+from sklearn.datasets import load_iris
 from sklearn.model_selection import train_test_split
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier
-from sklearn.metrics import accuracy_score, confusion_matrix
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.metrics import accuracy_score, f1_score
 
-# Fictional fruit dataset
-df = pd.DataFrame({
-    "sweetness": [
-        2, 3, 3, 4, 4, 5, 3, 4,
-        6, 7, 7, 8, 8, 9, 6, 7,
-        5, 6, 7, 8, 8, 9, 7, 6
-    ],
+# Load and inspect the public Iris dataset
+iris = load_iris(as_frame=True)
+X, y = iris.data, iris.target
 
-    "sourness": [
-        9, 8, 7, 8, 7, 6, 9, 6,
-        3, 2, 3, 2, 1, 1, 4, 3,
-        4, 3, 2, 3, 2, 1, 4, 2
-    ],
+print("Dataset shape:", X.shape)
+print("\nMissing values:\n", X.isnull().sum())
+print("\nClass counts:\n", y.value_counts().sort_index())
 
-    "weight_g": [
-        85, 90, 100, 110, 95, 105, 115, 120,
-        140, 150, 155, 160, 170, 180, 135, 145,
-        170, 190, 200, 210, 220, 230, 195, 185
-    ],
-
-    "fruit": ["Lemon"] * 8 + ["Orange"] * 8 + ["Apple"] * 8
-})
-
-# Select input features and target
-X = df[["sweetness", "sourness", "weight_g"]]
-y = df["fruit"]
-
-# Split dataset into training and testing
-X_train, X_test, y_train, y_test = train_test_split(
-    X,
-    y,
-    test_size=0.25,
-    random_state=42,
-    stratify=y
+# 60% train, 20% validation, 20% test; preserve class proportions
+X_train, X_temp, y_train, y_temp = train_test_split(
+    X, y, test_size=0.40, random_state=42, stratify=y
+)
+X_val, X_test, y_val, y_test = train_test_split(
+    X_temp, y_temp, test_size=0.50, random_state=42, stratify=y_temp
 )
 
-print("Training:", X_train.shape)
-print("Testing:", X_test.shape)
+models = {
+    "Decision Tree": DecisionTreeClassifier(max_depth=4, random_state=42),
+    "KNN": make_pipeline(StandardScaler(), KNeighborsClassifier(n_neighbors=5))
+}
 
-# Train Decision Tree Classifier
-model = DecisionTreeClassifier(
-    max_depth=3,
-    random_state=42
-)
+results = {}
+print("\nVALIDATION COMPARISON")
+for name, estimator in models.items():
+    estimator.fit(X_train, y_train)
+    pred = estimator.predict(X_val)
+    acc = accuracy_score(y_val, pred)
+    macro_f1 = f1_score(y_val, pred, average="macro")
+    results[name] = macro_f1
+    print(f"{name}: accuracy={acc:.4f}, macro_f1={macro_f1:.4f}")
 
-model.fit(X_train, y_train)
+best_name = max(results, key=results.get)
+best_model = models[best_name]
 
-# Predict test data
-y_pred = model.predict(X_test)
+# Evaluate the chosen model once on the reserved test set
+test_pred = best_model.predict(X_test)
+test_accuracy = accuracy_score(y_test, test_pred)
+test_macro_f1 = f1_score(y_test, test_pred, average="macro")
 
-# Calculate accuracy
-accuracy = accuracy_score(y_test, y_pred)
+print(f"\nSelected model: {best_name}")
+print(f"Held-out test accuracy: {test_accuracy:.4f}")
+print(f"Held-out test macro F1: {test_macro_f1:.4f}")
 
-print(f"Test Accuracy: {accuracy * 100:.2f}%")
+os.makedirs("model", exist_ok=True)
+joblib.dump({
+    "model": best_model,
+    "model_name": best_name,
+    "features": list(X.columns),
+    "target_names": list(iris.target_names),
+    "test_accuracy": test_accuracy,
+    "test_macro_f1": test_macro_f1,
+}, "model/model.joblib")
 
-# Display confusion matrix
-cm = confusion_matrix(
-    y_test,
-    y_pred,
-    labels=["Apple", "Lemon", "Orange"]
-)
-
-print("\nConfusion Matrix:")
-print(cm)
-
-# Create model folder
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-model_dir = os.path.join(BASE_DIR, "model")
-os.makedirs(model_dir, exist_ok=True)
-
-# Save model and accuracy together
-joblib.dump(
-    {
-        "model": model,
-        "accuracy": accuracy
-    },
-    os.path.join(model_dir, "model.joblib")
-)
-
-print("\nModel saved successfully!")
-print("Saved as model/model.joblib")
+print("\nSaved model/model.joblib")
