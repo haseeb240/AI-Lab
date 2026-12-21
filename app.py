@@ -1,62 +1,73 @@
-
-import os
-import joblib
-import pandas as pd
-
 from flask import Flask, render_template, request
+import joblib
+import numpy as np
 
 app = Flask(__name__)
 
-# Load trained model
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-model_path = os.path.join(BASE_DIR, "model", "model.joblib")
+# Load the saved estimator and metadata once when the app starts
+artifact = joblib.load("model/model.joblib")
+model = artifact["model"]
+model_name = artifact["model_name"]
+features = artifact["features"]
+target_names = artifact["target_names"]
+test_accuracy = artifact["test_accuracy"]
 
-saved_data = joblib.load(model_path)
-
-model = saved_data["model"]
-accuracy = saved_data["accuracy"] * 100
-
+# Plausible input bounds based on the observed Iris dataset ranges,
+# rounded slightly for convenient visitor input.
+RANGES = {
+    "sepal length (cm)": (4.0, 8.0),
+    "sepal width (cm)": (2.0, 4.5),
+    "petal length (cm)": (1.0, 7.0),
+    "petal width (cm)": (0.1, 2.5),
+}
 
 @app.route("/", methods=["GET", "POST"])
 def home():
     prediction = None
     error = None
+    submitted = {}
+    result = None
 
     if request.method == "POST":
-        try:
-            sweetness = float(request.form["sweetness"])
-            sourness = float(request.form["sourness"])
-            weight = float(request.form["weight_g"])
+        values = []
+        for feature in features:
+            raw = request.form.get(feature, "").strip()
+            submitted[feature] = raw
 
-            if not 0 <= sweetness <= 10:
-                raise ValueError("Sweetness must be between 0 and 10.")
+            if not raw:
+                error = f"{feature} is required."
+                break
+            try:
+                value = float(raw)
+            except ValueError:
+                error = f"{feature} must be a numeric value."
+                break
 
-            if not 0 <= sourness <= 10:
-                raise ValueError("Sourness must be between 0 and 10.")
+            low, high = RANGES[feature]
+            if not low <= value <= high:
+                error = f"{feature} must be between {low} and {high} cm."
+                break
+            values.append(value)
 
-            if not 50 <= weight <= 300:
-                raise ValueError("Weight must be between 50 and 300 grams.")
-
-            data = pd.DataFrame(
-                [[sweetness, sourness, weight]],
-                columns=["sweetness", "sourness", "weight_g"]
-            )
-
-            prediction = model.predict(data)[0]
-
-        except ValueError as e:
-            error = str(e)
-
-        except Exception as e:
-            error = f"Prediction error: {e}"
+        if error is None:
+            row = np.array(values, dtype=float).reshape(1, -1)
+            predicted_code = int(model.predict(row)[0])
+            prediction = target_names[predicted_code]
+            result = {
+                "measurements": submitted.copy(),
+                "model_name": model_name,
+                "accuracy": test_accuracy * 100,
+            }
 
     return render_template(
         "index.html",
         prediction=prediction,
-        accuracy=round(accuracy, 2),
-        error=error
+        error=error,
+        submitted=submitted,
+        result=result,
+        features=features,
+        ranges=RANGES,
     )
-
 
 if __name__ == "__main__":
     app.run(debug=True)
